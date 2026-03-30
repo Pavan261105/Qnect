@@ -1,0 +1,2359 @@
+swagger: '2.0'
+info:
+  title: Qnect API
+  description: |2
+
+    ## Qnect - Smart Queue & Clinic Management Platform
+
+    Qnect eliminates waiting-room chaos at Indian clinics and hospitals by providing real-time queue management.
+
+    ### Two Apps:
+    - **Doctor App** - Manage today's appointments, swipe to complete, view history
+    - **Patient App** - Find nearby clinics, see live queue, book tokens
+
+    ### Authentication
+    All protected endpoints require: `Authorization: Bearer <access_token>`
+
+    Get your token from `/api/v1/auth/login/`
+
+    ### User Roles
+    | Role | Description |
+    |------|-------------|
+    | `patient` | End users who book appointments |
+    | `doctor` | Registered doctors managing their clinics |
+    | `admin` | Super admin (Django admin panel) |
+
+    ### Quick Start
+    1. Register as patient -> `/api/v1/auth/register/patient/`
+    2. Register as doctor -> `/api/v1/auth/register/doctor/`
+    3. Login -> `/api/v1/auth/login/`
+    4. Use Bearer token in all subsequent requests
+  termsOfService: https://qnect.in/terms/
+  contact:
+    email: support@qnect.in
+  license:
+    name: Proprietary
+  version: v1
+host: 127.0.0.1:8000
+schemes:
+- http
+basePath: /api/v1
+consumes:
+- application/json
+produces:
+- application/json
+securityDefinitions:
+  Bearer:
+    type: apiKey
+    name: Authorization
+    in: header
+    description: 'JWT Token: Bearer <your_token>'
+security:
+- Bearer: []
+paths:
+  /appointments/book/:
+    post:
+      operationId: appointments_book_create
+      summary: Book Appointment (Patient)
+      description: |2
+
+        Book an appointment at a clinic. Returns your token number.
+
+        **Flow:**
+        1. Patient selects clinic
+        2. Selects date (today for walk-in)
+        3. Fills reason/symptoms
+        4. Gets a token number
+        5. Track position in queue via `GET /api/v1/appointments/my/{id}/`
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/BookAppointment'
+      responses:
+        '201':
+          description: ''
+          schema:
+            $ref: '#/definitions/Appointment'
+        '400':
+          description: Validation error
+      tags:
+      - Appointments - Patient
+    parameters: []
+  /appointments/doctor/history/:
+    get:
+      operationId: appointments_doctor_history_list
+      summary: Appointment History (Doctor)
+      description: View past completed appointments. Filter by clinic and date range.
+      parameters:
+      - name: search
+        in: query
+        description: A search term.
+        required: false
+        type: string
+      - name: ordering
+        in: query
+        description: Which field to use when ordering the results.
+        required: false
+        type: string
+      - name: page
+        in: query
+        description: A page number within the paginated result set.
+        required: false
+        type: integer
+      - name: clinic_id
+        in: query
+        required: true
+        type: string
+      - name: date
+        in: query
+        description: YYYY-MM-DD
+        type: string
+      - name: status
+        in: query
+        type: string
+      responses:
+        '200':
+          description: ''
+          schema:
+            required:
+            - count
+            - results
+            type: object
+            properties:
+              count:
+                type: integer
+              next:
+                type: string
+                format: uri
+                x-nullable: true
+              previous:
+                type: string
+                format: uri
+                x-nullable: true
+              results:
+                type: array
+                items:
+                  $ref: '#/definitions/DoctorAppointment'
+      tags:
+      - Appointments - Doctor
+    parameters: []
+  /appointments/doctor/stats/:
+    get:
+      operationId: appointments_doctor_stats_list
+      summary: Clinic Stats (Doctor)
+      description: Get appointment stats for a clinic — today and overall.
+      parameters:
+      - name: clinic_id
+        in: query
+        required: true
+        type: string
+      responses:
+        '200':
+          description: ''
+      tags:
+      - Appointments - Doctor
+    parameters: []
+  /appointments/doctor/today/:
+    get:
+      operationId: appointments_doctor_today_list
+      summary: Today's Queue (Doctor)
+      description: |2
+
+        Get all of today's pending appointments for a clinic. This is the main screen of the Doctor App.
+
+        **Usage:** Show this on the doctor's main screen. Refresh every 30 seconds or use WebSocket for real-time.
+
+        Returns only `confirmed` and `waiting` appointments ordered by token number.
+      parameters:
+      - name: clinic_id
+        in: query
+        description: UUID of the clinic
+        required: true
+        type: string
+      responses:
+        '200':
+          description: ''
+          schema:
+            type: array
+            items:
+              $ref: '#/definitions/DoctorAppointment'
+      tags:
+      - Appointments - Doctor
+    parameters: []
+  /appointments/doctor/{id}/complete/:
+    post:
+      operationId: appointments_doctor_complete_create
+      summary: Complete Appointment — Swipe Right→Left (Doctor)
+      description: |2
+
+        Mark an appointment as completed. This is triggered by the **swipe right-to-left** gesture in the doctor app.
+
+        Automatically:
+        - Sets status = `completed`
+        - Records `completed_at` timestamp
+        - Broadcasts queue update via WebSocket
+        - Sends push notification to patient that their turn was called
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/CompleteAppointment'
+      responses:
+        '200':
+          description: ''
+          schema:
+            $ref: '#/definitions/DoctorAppointment'
+        '403':
+          description: Not authorized
+        '404':
+          description: Appointment not found
+      tags:
+      - Appointments - Doctor
+    parameters:
+    - name: id
+      in: path
+      required: true
+      type: string
+  /appointments/doctor/{id}/no-show/:
+    post:
+      operationId: appointments_doctor_no-show_create
+      summary: Mark No Show (Doctor)
+      description: Mark a patient as no-show if they didn't arrive.
+      parameters: []
+      responses:
+        '201':
+          description: ''
+      tags:
+      - Appointments - Doctor
+    parameters:
+    - name: id
+      in: path
+      required: true
+      type: string
+  /appointments/my/:
+    get:
+      operationId: appointments_my_list
+      summary: My Appointments (Patient)
+      description: Get all appointments for the logged-in patient. Use `?status=confirmed`
+        to filter.
+      parameters:
+      - name: search
+        in: query
+        description: A search term.
+        required: false
+        type: string
+      - name: ordering
+        in: query
+        description: Which field to use when ordering the results.
+        required: false
+        type: string
+      - name: page
+        in: query
+        description: A page number within the paginated result set.
+        required: false
+        type: integer
+      - name: status
+        in: query
+        type: string
+        enum:
+        - confirmed
+        - waiting
+        - completed
+        - cancelled
+        - no_show
+      - name: upcoming
+        in: query
+        description: Only upcoming/active appointments
+        type: boolean
+      responses:
+        '200':
+          description: ''
+          schema:
+            required:
+            - count
+            - results
+            type: object
+            properties:
+              count:
+                type: integer
+              next:
+                type: string
+                format: uri
+                x-nullable: true
+              previous:
+                type: string
+                format: uri
+                x-nullable: true
+              results:
+                type: array
+                items:
+                  $ref: '#/definitions/Appointment'
+      tags:
+      - Appointments - Patient
+    parameters: []
+  /appointments/my/{id}/:
+    get:
+      operationId: appointments_my_read
+      summary: My Appointment Detail + Live Queue Position
+      description: |2
+
+        Get appointment details including real-time queue position.
+
+        **Refresh this endpoint every 10-15 seconds to track your position in queue.**
+
+        Key fields:
+        - `position_in_queue` — how many people are ahead of you
+        - `estimated_wait_minutes` — approx. time until your turn
+      parameters: []
+      responses:
+        '200':
+          description: ''
+          schema:
+            $ref: '#/definitions/Appointment'
+      tags:
+      - Appointments - Patient
+    parameters:
+    - name: id
+      in: path
+      required: true
+      type: string
+  /appointments/my/{id}/cancel/:
+    post:
+      operationId: appointments_my_cancel_create
+      summary: Cancel Appointment (Patient)
+      description: ''
+      parameters: []
+      responses:
+        '201':
+          description: ''
+      tags:
+      - Appointments - Patient
+    parameters:
+    - name: id
+      in: path
+      required: true
+      type: string
+  /auth/login/:
+    post:
+      operationId: auth_login_create
+      summary: Login
+      description: Login with phone number and password. Returns JWT access and refresh
+        tokens.
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/Login'
+      responses:
+        '200':
+          description: Login successful
+          schema:
+            type: object
+            properties:
+              message:
+                type: string
+              user:
+                type: object
+              tokens:
+                type: object
+                properties:
+                  access:
+                    type: string
+                  refresh:
+                    type: string
+        '400':
+          description: Invalid credentials
+      tags:
+      - Authentication
+    parameters: []
+  /auth/logout/:
+    post:
+      operationId: auth_logout_create
+      summary: Logout
+      description: Logout and blacklist the refresh token.
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          required:
+          - refresh
+          type: object
+          properties:
+            refresh:
+              type: string
+      responses:
+        '200':
+          description: Logged out successfully
+        '400':
+          description: Invalid token
+      tags:
+      - Authentication
+    parameters: []
+  /auth/me/:
+    get:
+      operationId: auth_me_list
+      summary: Get My Profile
+      description: Get the authenticated user's full profile.
+      parameters: []
+      responses:
+        '200':
+          description: ''
+          schema:
+            $ref: '#/definitions/User'
+      tags:
+      - Profile
+    patch:
+      operationId: auth_me_partial_update
+      summary: Update My Profile
+      description: Update basic profile info (name, email, photo, FCM token).
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/UserUpdate'
+      responses:
+        '200':
+          description: ''
+          schema:
+            $ref: '#/definitions/User'
+      tags:
+      - Profile
+    parameters: []
+  /auth/me/change-password/:
+    post:
+      operationId: auth_me_change-password_create
+      summary: Change Password
+      description: ''
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/ChangePassword'
+      responses:
+        '200':
+          description: Password changed
+        '400':
+          description: Validation error
+      tags:
+      - Profile
+    parameters: []
+  /auth/me/doctor-profile/:
+    patch:
+      operationId: auth_me_doctor-profile_partial_update
+      summary: Update Doctor Profile
+      description: Update doctor-specific details (qualification, experience, fee,
+        etc.)
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/DoctorProfile'
+      responses:
+        '200':
+          description: ''
+          schema:
+            $ref: '#/definitions/DoctorProfile'
+      tags:
+      - Profile
+    parameters: []
+  /auth/me/fcm-token/:
+    post:
+      operationId: auth_me_fcm-token_create
+      summary: Update FCM Token
+      description: Update Firebase push notification token for the device.
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          required:
+          - fcm_token
+          type: object
+          properties:
+            fcm_token:
+              type: string
+      responses:
+        '200':
+          description: Token updated
+      tags:
+      - Profile
+    parameters: []
+  /auth/me/patient-profile/:
+    patch:
+      operationId: auth_me_patient-profile_partial_update
+      summary: Update Patient Profile
+      description: Update patient-specific details (DOB, gender, blood group, etc.)
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/PatientProfile'
+      responses:
+        '200':
+          description: ''
+          schema:
+            $ref: '#/definitions/PatientProfile'
+      tags:
+      - Profile
+    parameters: []
+  /auth/register/doctor/:
+    post:
+      operationId: auth_register_doctor_create
+      summary: Register Doctor
+      description: Register a new doctor account. Requires medical registration number.
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/DoctorRegister'
+      responses:
+        '201':
+          description: Doctor registered successfully
+        '400':
+          description: Validation error
+      tags:
+      - Authentication
+    parameters: []
+  /auth/register/patient/:
+    post:
+      operationId: auth_register_patient_create
+      summary: Register Patient
+      description: Register a new patient/end-user account.
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/PatientRegister'
+      responses:
+        '201':
+          description: Registration successful
+          schema:
+            type: object
+            properties:
+              message:
+                type: string
+              user:
+                type: object
+              tokens:
+                type: object
+        '400':
+          description: Validation error
+      tags:
+      - Authentication
+    parameters: []
+  /auth/token/refresh/:
+    post:
+      operationId: auth_token_refresh_create
+      description: |-
+        Takes a refresh type JSON web token and returns an access type JSON web
+        token if the refresh token is valid.
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/TokenRefresh'
+      responses:
+        '201':
+          description: ''
+          schema:
+            $ref: '#/definitions/TokenRefresh'
+      tags:
+      - auth
+    parameters: []
+  /clinics/:
+    get:
+      operationId: clinics_list
+      summary: List Clinics (Patient)
+      description: |2
+
+        Browse all active clinics. Supports:
+        - `?category=general` — filter by category
+        - `?city=Ahmedabad` — filter by city
+        - `?search=cardiac` — search by name/doctor/city
+        - `?lat=23.02&lng=72.57` — sort by distance (returns distance_km per clinic)
+        - `?is_accepting_appointments=true` — only open clinics
+      parameters:
+      - name: search
+        in: query
+        type: string
+      - name: ordering
+        in: query
+        description: Which field to use when ordering the results.
+        required: false
+        type: string
+      - name: page
+        in: query
+        description: A page number within the paginated result set.
+        required: false
+        type: integer
+      - name: lat
+        in: query
+        description: Your latitude
+        type: number
+      - name: lng
+        in: query
+        description: Your longitude
+        type: number
+      - name: category
+        in: query
+        type: string
+      - name: city
+        in: query
+        type: string
+      responses:
+        '200':
+          description: ''
+          schema:
+            required:
+            - count
+            - results
+            type: object
+            properties:
+              count:
+                type: integer
+              next:
+                type: string
+                format: uri
+                x-nullable: true
+              previous:
+                type: string
+                format: uri
+                x-nullable: true
+              results:
+                type: array
+                items:
+                  $ref: '#/definitions/ClinicList'
+      tags:
+      - Clinics - Patient
+    parameters: []
+  /clinics/create/:
+    post:
+      operationId: clinics_create_create
+      summary: Create Clinic (Doctor)
+      description: |2
+
+        Create a new clinic. Only doctors can create clinics.
+        On creation, a 2-month freemium subscription is automatically activated.
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/ClinicCreateUpdate'
+      responses:
+        '201':
+          description: ''
+          schema:
+            $ref: '#/definitions/ClinicCreateUpdate'
+      tags:
+      - Clinics - Doctor
+    parameters: []
+  /clinics/my/:
+    get:
+      operationId: clinics_my_list
+      summary: My Clinics (Doctor)
+      description: Get all clinics owned by or associated with the logged-in doctor.
+      parameters:
+      - name: search
+        in: query
+        description: A search term.
+        required: false
+        type: string
+      - name: ordering
+        in: query
+        description: Which field to use when ordering the results.
+        required: false
+        type: string
+      - name: page
+        in: query
+        description: A page number within the paginated result set.
+        required: false
+        type: integer
+      responses:
+        '200':
+          description: ''
+          schema:
+            required:
+            - count
+            - results
+            type: object
+            properties:
+              count:
+                type: integer
+              next:
+                type: string
+                format: uri
+                x-nullable: true
+              previous:
+                type: string
+                format: uri
+                x-nullable: true
+              results:
+                type: array
+                items:
+                  $ref: '#/definitions/ClinicDetail'
+      tags:
+      - Clinics - Doctor
+    parameters: []
+  /clinics/{id}/:
+    get:
+      operationId: clinics_read
+      summary: Clinic Detail (Patient)
+      description: Full clinic details including today's queue stats, timings, doctors,
+        and reviews.
+      parameters: []
+      responses:
+        '200':
+          description: ''
+          schema:
+            $ref: '#/definitions/ClinicDetail'
+      tags:
+      - Clinics - Patient
+    parameters:
+    - name: id
+      in: path
+      required: true
+      type: string
+  /clinics/{id}/photos/:
+    post:
+      operationId: clinics_photos_create
+      summary: Upload Clinic Photo
+      description: Upload clinic photos.
+      parameters:
+      - name: image
+        in: formData
+        required: true
+        type: file
+      - name: caption
+        in: formData
+        type: string
+      responses:
+        '201':
+          description: ''
+      consumes:
+      - multipart/form-data
+      - application/x-www-form-urlencoded
+      tags:
+      - Clinics - Doctor
+    parameters:
+    - name: id
+      in: path
+      required: true
+      type: string
+  /clinics/{id}/queue/:
+    get:
+      operationId: clinics_queue_list
+      summary: Live Queue Status
+      description: Get current live queue for a clinic. Poll this every 10-15 seconds
+        for real-time updates.
+      parameters: []
+      responses:
+        '200':
+          description: ''
+          schema:
+            type: object
+            properties:
+              clinic_id:
+                type: string
+              clinic_name:
+                type: string
+              is_accepting_appointments:
+                type: boolean
+              total_today:
+                type: integer
+              completed:
+                type: integer
+              pending:
+                type: integer
+              current_token:
+                type: integer
+              estimated_wait_minutes:
+                type: integer
+              queue:
+                type: array
+                items:
+                  type: object
+      tags:
+      - Clinics - Patient
+    parameters:
+    - name: id
+      in: path
+      required: true
+      type: string
+  /clinics/{id}/review/:
+    post:
+      operationId: clinics_review_create
+      summary: Add/Update Review
+      description: Patient can rate and review a clinic. One review per patient per
+        clinic.
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/ClinicReview'
+      responses:
+        '201':
+          description: ''
+          schema:
+            $ref: '#/definitions/ClinicReview'
+      tags:
+      - Clinics - Patient
+    parameters:
+    - name: id
+      in: path
+      required: true
+      type: string
+  /clinics/{id}/timings/:
+    get:
+      operationId: clinics_timings_list
+      summary: Get Clinic Timings
+      description: Manage clinic working hours.
+      parameters: []
+      responses:
+        '200':
+          description: ''
+          schema:
+            type: array
+            items:
+              $ref: '#/definitions/ClinicTiming'
+      tags:
+      - Clinics - Doctor
+    post:
+      operationId: clinics_timings_create
+      summary: Set Clinic Timings (Bulk)
+      description: Set or update all clinic timings at once.
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/ClinicTimingBulk'
+      responses:
+        '201':
+          description: ''
+          schema:
+            $ref: '#/definitions/ClinicTimingBulk'
+      tags:
+      - Clinics - Doctor
+    parameters:
+    - name: id
+      in: path
+      required: true
+      type: string
+  /clinics/{id}/toggle-status/:
+    post:
+      operationId: clinics_toggle-status_create
+      summary: Toggle Accepting Appointments
+      description: Doctor can open/close their clinic for the day.
+      parameters: []
+      responses:
+        '200':
+          description: ''
+          schema:
+            type: object
+            properties:
+              is_accepting_appointments:
+                type: boolean
+      tags:
+      - Clinics - Doctor
+    parameters:
+    - name: id
+      in: path
+      required: true
+      type: string
+  /clinics/{id}/update/:
+    put:
+      operationId: clinics_update_update
+      description: Update clinic details.
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/ClinicCreateUpdate'
+      responses:
+        '200':
+          description: ''
+          schema:
+            $ref: '#/definitions/ClinicCreateUpdate'
+      tags:
+      - clinics
+    patch:
+      operationId: clinics_update_partial_update
+      summary: Update Clinic (Doctor)
+      description: Update clinic details.
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/ClinicCreateUpdate'
+      responses:
+        '200':
+          description: ''
+          schema:
+            $ref: '#/definitions/ClinicCreateUpdate'
+      tags:
+      - Clinics - Doctor
+    parameters:
+    - name: id
+      in: path
+      required: true
+      type: string
+  /notifications/:
+    get:
+      operationId: notifications_list
+      summary: My Notifications
+      description: Get all notifications for the authenticated user. Unread count
+        included.
+      parameters: []
+      responses:
+        '200':
+          description: ''
+      tags:
+      - Notifications
+    parameters: []
+  /notifications/read-all/:
+    post:
+      operationId: notifications_read-all_create
+      summary: Mark All Notifications Read
+      description: ''
+      parameters: []
+      responses:
+        '201':
+          description: ''
+      tags:
+      - Notifications
+    parameters: []
+  /notifications/{id}/read/:
+    post:
+      operationId: notifications_read_create
+      summary: Mark Notification Read
+      description: ''
+      parameters: []
+      responses:
+        '201':
+          description: ''
+      tags:
+      - Notifications
+    parameters:
+    - name: id
+      in: path
+      required: true
+      type: string
+  /payments/create-order/:
+    post:
+      operationId: payments_create-order_create
+      summary: Create Razorpay Order
+      description: |2
+
+        Create a Razorpay payment order to upgrade/renew subscription.
+
+        **Plans:**
+        | Plan | Monthly Price |
+        |------|--------------|
+        | basic | ₹499 |
+        | pro | ₹999 |
+        | hospital | ₹2999 |
+
+        **Flow:**
+        1. Call this endpoint to get `razorpay_order_id`
+        2. Open Razorpay checkout in Flutter app
+        3. On success, call `/payments/verify/` with payment details
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          required:
+          - clinic_id
+          - plan
+          - months
+          type: object
+          properties:
+            clinic_id:
+              type: string
+            plan:
+              type: string
+              enum:
+              - basic
+              - pro
+              - hospital
+            months:
+              description: 1, 3, 6, or 12
+              type: integer
+      responses:
+        '201':
+          description: ''
+          schema:
+            required:
+            - clinic_id
+            - plan
+            - months
+            type: object
+            properties:
+              clinic_id:
+                type: string
+              plan:
+                type: string
+                enum:
+                - basic
+                - pro
+                - hospital
+              months:
+                description: 1, 3, 6, or 12
+                type: integer
+      tags:
+      - Payments & Subscriptions
+    parameters: []
+  /payments/history/:
+    get:
+      operationId: payments_history_list
+      summary: Payment History (Doctor)
+      description: ''
+      parameters:
+      - name: clinic_id
+        in: query
+        type: string
+      responses:
+        '200':
+          description: ''
+      tags:
+      - Payments & Subscriptions
+    parameters: []
+  /payments/subscription/:
+    get:
+      operationId: payments_subscription_list
+      summary: Get Subscription Status
+      description: Get the current subscription status for a clinic.
+      parameters:
+      - name: clinic_id
+        in: query
+        required: true
+        type: string
+      responses:
+        '200':
+          description: ''
+      tags:
+      - Payments & Subscriptions
+    parameters: []
+  /payments/verify/:
+    post:
+      operationId: payments_verify_create
+      summary: Verify Payment & Activate Subscription
+      description: |2
+
+        After Razorpay payment is completed in the Flutter app, call this endpoint to verify and activate the subscription.
+
+        Pass the three values returned by Razorpay SDK after successful payment.
+      parameters:
+      - name: data
+        in: body
+        required: true
+        schema:
+          required:
+          - payment_id
+          - razorpay_payment_id
+          - razorpay_order_id
+          - razorpay_signature
+          type: object
+          properties:
+            payment_id:
+              description: Our internal payment UUID
+              type: string
+            razorpay_payment_id:
+              type: string
+            razorpay_order_id:
+              type: string
+            razorpay_signature:
+              type: string
+      responses:
+        '201':
+          description: ''
+          schema:
+            required:
+            - payment_id
+            - razorpay_payment_id
+            - razorpay_order_id
+            - razorpay_signature
+            type: object
+            properties:
+              payment_id:
+                description: Our internal payment UUID
+                type: string
+              razorpay_payment_id:
+                type: string
+              razorpay_order_id:
+                type: string
+              razorpay_signature:
+                type: string
+      tags:
+      - Payments & Subscriptions
+    parameters: []
+definitions:
+  BookAppointment:
+    required:
+    - clinic_id
+    - appointment_date
+    type: object
+    properties:
+      clinic_id:
+        title: Clinic id
+        type: string
+        format: uuid
+      appointment_date:
+        title: Appointment date
+        type: string
+        format: date
+      reason:
+        title: Reason
+        type: string
+      symptoms:
+        title: Symptoms
+        type: string
+  Appointment:
+    required:
+    - clinic
+    type: object
+    properties:
+      id:
+        title: Id
+        type: string
+        format: uuid
+        readOnly: true
+      token_number:
+        title: Token number
+        type: integer
+        readOnly: true
+      appointment_date:
+        title: Appointment date
+        type: string
+        format: date
+      status:
+        title: Status
+        type: string
+        enum:
+        - confirmed
+        - waiting
+        - completed
+        - cancelled
+        - no_show
+      status_display:
+        title: Status display
+        type: string
+        readOnly: true
+        minLength: 1
+      clinic:
+        title: Clinic
+        type: string
+        format: uuid
+      clinic_name:
+        title: Clinic name
+        type: string
+        readOnly: true
+        minLength: 1
+      clinic_address:
+        title: Clinic address
+        type: string
+        readOnly: true
+        minLength: 1
+      clinic_phone:
+        title: Clinic phone
+        type: string
+        readOnly: true
+        minLength: 1
+      clinic_city:
+        title: Clinic city
+        type: string
+        readOnly: true
+        minLength: 1
+      clinic_lat:
+        title: Clinic lat
+        type: string
+        format: decimal
+        readOnly: true
+      clinic_lng:
+        title: Clinic lng
+        type: string
+        format: decimal
+        readOnly: true
+      clinic_google_maps:
+        title: Clinic google maps
+        type: string
+        format: uri
+        readOnly: true
+        minLength: 1
+      patient_name:
+        title: Patient name
+        type: string
+        readOnly: true
+        minLength: 1
+      patient_phone:
+        title: Patient phone
+        type: string
+        readOnly: true
+        minLength: 1
+      patient_age:
+        title: Patient age
+        type: integer
+        x-nullable: true
+      patient_gender:
+        title: Patient gender
+        type: string
+        maxLength: 10
+        x-nullable: true
+      reason:
+        title: Reason
+        description: Reason for visit
+        type: string
+        x-nullable: true
+      symptoms:
+        title: Symptoms
+        type: string
+        x-nullable: true
+      notes:
+        title: Notes
+        description: Doctor's notes after consultation
+        type: string
+        x-nullable: true
+      position_in_queue:
+        title: Position in queue
+        type: integer
+        readOnly: true
+      estimated_wait_minutes:
+        title: Estimated wait minutes
+        type: integer
+        readOnly: true
+      booked_at:
+        title: Booked at
+        type: string
+        format: date-time
+        readOnly: true
+      completed_at:
+        title: Completed at
+        type: string
+        format: date-time
+        readOnly: true
+        x-nullable: true
+      estimated_call_time:
+        title: Estimated call time
+        type: string
+        format: date-time
+        x-nullable: true
+  DoctorAppointment:
+    required:
+    - token_number
+    - patient
+    - patient_name
+    - patient_phone
+    type: object
+    properties:
+      id:
+        title: Id
+        type: string
+        format: uuid
+        readOnly: true
+      token_number:
+        title: Token number
+        type: integer
+      appointment_date:
+        title: Appointment date
+        type: string
+        format: date
+      status:
+        title: Status
+        type: string
+        enum:
+        - confirmed
+        - waiting
+        - completed
+        - cancelled
+        - no_show
+      status_display:
+        title: Status display
+        type: string
+        readOnly: true
+        minLength: 1
+      patient:
+        title: Patient
+        type: string
+        format: uuid
+      patient_display_name:
+        title: Patient display name
+        type: string
+        readOnly: true
+      patient_name:
+        title: Patient name
+        type: string
+        maxLength: 200
+        minLength: 1
+      patient_phone:
+        title: Patient phone
+        type: string
+        maxLength: 15
+        minLength: 1
+      patient_age:
+        title: Patient age
+        type: integer
+        x-nullable: true
+      patient_gender:
+        title: Patient gender
+        type: string
+        maxLength: 10
+        x-nullable: true
+      reason:
+        title: Reason
+        description: Reason for visit
+        type: string
+        x-nullable: true
+      symptoms:
+        title: Symptoms
+        type: string
+        x-nullable: true
+      notes:
+        title: Notes
+        description: Doctor's notes after consultation
+        type: string
+        x-nullable: true
+      booked_at:
+        title: Booked at
+        type: string
+        format: date-time
+        readOnly: true
+      completed_at:
+        title: Completed at
+        type: string
+        format: date-time
+        x-nullable: true
+      estimated_call_time:
+        title: Estimated call time
+        type: string
+        format: date-time
+        x-nullable: true
+      wait_minutes:
+        title: Wait minutes
+        type: string
+        readOnly: true
+  CompleteAppointment:
+    type: object
+    properties:
+      notes:
+        title: Notes
+        type: string
+  Login:
+    required:
+    - phone
+    - password
+    type: object
+    properties:
+      phone:
+        title: Phone
+        type: string
+        minLength: 1
+      password:
+        title: Password
+        type: string
+        minLength: 1
+  PatientProfile:
+    type: object
+    properties:
+      id:
+        title: ID
+        type: integer
+        readOnly: true
+      date_of_birth:
+        title: Date of birth
+        type: string
+        format: date
+        x-nullable: true
+      gender:
+        title: Gender
+        type: string
+        enum:
+        - male
+        - female
+        - other
+        - prefer_not
+        x-nullable: true
+      blood_group:
+        title: Blood group
+        type: string
+        enum:
+        - A+
+        - A-
+        - B+
+        - B-
+        - AB+
+        - AB-
+        - O+
+        - O-
+        - unknown
+      address:
+        title: Address
+        type: string
+        x-nullable: true
+      city:
+        title: City
+        type: string
+        maxLength: 100
+        x-nullable: true
+      state:
+        title: State
+        type: string
+        maxLength: 100
+        x-nullable: true
+      pincode:
+        title: Pincode
+        type: string
+        maxLength: 10
+        x-nullable: true
+      emergency_contact_name:
+        title: Emergency contact name
+        type: string
+        maxLength: 100
+        x-nullable: true
+      emergency_contact_phone:
+        title: Emergency contact phone
+        type: string
+        maxLength: 15
+        x-nullable: true
+      allergies:
+        title: Allergies
+        description: Known allergies
+        type: string
+        x-nullable: true
+      medical_history:
+        title: Medical history
+        type: string
+        x-nullable: true
+      created_at:
+        title: Created at
+        type: string
+        format: date-time
+        readOnly: true
+      updated_at:
+        title: Updated at
+        type: string
+        format: date-time
+        readOnly: true
+  DoctorProfile:
+    required:
+    - registration_number
+    - qualification
+    type: object
+    properties:
+      id:
+        title: ID
+        type: integer
+        readOnly: true
+      specialization_display:
+        title: Specialization display
+        type: string
+        readOnly: true
+        minLength: 1
+      registration_number:
+        title: Registration number
+        type: string
+        maxLength: 100
+        minLength: 1
+      specialization:
+        title: Specialization
+        type: string
+        enum:
+        - general
+        - cardiologist
+        - dermatologist
+        - orthopedic
+        - gynecologist
+        - pediatrician
+        - neurologist
+        - psychiatrist
+        - ophthalmologist
+        - ent
+        - dentist
+        - urologist
+        - gastroenterologist
+        - pulmonologist
+        - endocrinologist
+        - oncologist
+        - radiologist
+        - anesthesiologist
+        - surgeon
+        - physiotherapist
+        - other
+      qualification:
+        title: Qualification
+        description: e.g. MBBS, MD, MS
+        type: string
+        maxLength: 300
+        minLength: 1
+      experience_years:
+        title: Experience years
+        type: integer
+      bio:
+        title: Bio
+        type: string
+        x-nullable: true
+      consultation_fee:
+        title: Consultation fee
+        type: string
+        format: decimal
+      is_verified_doctor:
+        title: Is verified doctor
+        description: Verified by Qnect admin
+        type: boolean
+        readOnly: true
+      verification_document:
+        title: Verification document
+        type: string
+        readOnly: true
+        x-nullable: true
+        format: uri
+      created_at:
+        title: Created at
+        type: string
+        format: date-time
+        readOnly: true
+      updated_at:
+        title: Updated at
+        type: string
+        format: date-time
+        readOnly: true
+  User:
+    required:
+    - phone
+    type: object
+    properties:
+      id:
+        title: Id
+        type: string
+        format: uuid
+        readOnly: true
+      phone:
+        title: Phone
+        type: string
+        maxLength: 15
+        minLength: 1
+      first_name:
+        title: First name
+        type: string
+        maxLength: 150
+      last_name:
+        title: Last name
+        type: string
+        maxLength: 150
+      full_name:
+        title: Full name
+        type: string
+        readOnly: true
+      email:
+        title: Email
+        type: string
+        format: email
+        maxLength: 254
+        x-nullable: true
+      role:
+        title: Role
+        type: string
+        enum:
+        - patient
+        - doctor
+        - admin
+      profile_photo:
+        title: Profile photo
+        type: string
+        readOnly: true
+        x-nullable: true
+        format: uri
+      is_verified:
+        title: Is verified
+        type: boolean
+      created_at:
+        title: Created at
+        type: string
+        format: date-time
+        readOnly: true
+      patient_profile:
+        $ref: '#/definitions/PatientProfile'
+      doctor_profile:
+        $ref: '#/definitions/DoctorProfile'
+  UserUpdate:
+    type: object
+    properties:
+      first_name:
+        title: First name
+        type: string
+        maxLength: 150
+      last_name:
+        title: Last name
+        type: string
+        maxLength: 150
+      email:
+        title: Email
+        type: string
+        format: email
+        maxLength: 254
+        x-nullable: true
+      profile_photo:
+        title: Profile photo
+        type: string
+        readOnly: true
+        x-nullable: true
+        format: uri
+      fcm_token:
+        title: Fcm token
+        description: Firebase push notification token
+        type: string
+        maxLength: 500
+        x-nullable: true
+  ChangePassword:
+    required:
+    - old_password
+    - new_password
+    - confirm_password
+    type: object
+    properties:
+      old_password:
+        title: Old password
+        type: string
+        minLength: 1
+      new_password:
+        title: New password
+        type: string
+        minLength: 1
+      confirm_password:
+        title: Confirm password
+        type: string
+        minLength: 1
+  DoctorRegister:
+    required:
+    - phone
+    - first_name
+    - password
+    - confirm_password
+    - registration_number
+    - specialization
+    - qualification
+    type: object
+    properties:
+      phone:
+        title: Phone
+        type: string
+        maxLength: 15
+        minLength: 1
+      first_name:
+        title: First name
+        type: string
+        minLength: 1
+      last_name:
+        title: Last name
+        type: string
+        default: ''
+        minLength: 1
+      email:
+        title: Email
+        type: string
+        format: email
+        maxLength: 254
+        x-nullable: true
+      password:
+        title: Password
+        type: string
+        minLength: 1
+      confirm_password:
+        title: Confirm password
+        type: string
+        minLength: 1
+      registration_number:
+        title: Registration number
+        type: string
+        minLength: 1
+      specialization:
+        title: Specialization
+        type: string
+        enum:
+        - general
+        - cardiologist
+        - dermatologist
+        - orthopedic
+        - gynecologist
+        - pediatrician
+        - neurologist
+        - psychiatrist
+        - ophthalmologist
+        - ent
+        - dentist
+        - urologist
+        - gastroenterologist
+        - pulmonologist
+        - endocrinologist
+        - oncologist
+        - radiologist
+        - anesthesiologist
+        - surgeon
+        - physiotherapist
+        - other
+      qualification:
+        title: Qualification
+        type: string
+        minLength: 1
+      experience_years:
+        title: Experience years
+        type: integer
+        default: 0
+      consultation_fee:
+        title: Consultation fee
+        type: string
+        format: decimal
+        default: '0.00'
+  PatientRegister:
+    required:
+    - phone
+    - first_name
+    - password
+    - confirm_password
+    type: object
+    properties:
+      phone:
+        title: Phone
+        type: string
+        maxLength: 15
+        minLength: 1
+      first_name:
+        title: First name
+        type: string
+        minLength: 1
+      last_name:
+        title: Last name
+        type: string
+        default: ''
+        minLength: 1
+      email:
+        title: Email
+        type: string
+        format: email
+        maxLength: 254
+        x-nullable: true
+      password:
+        title: Password
+        type: string
+        minLength: 1
+      confirm_password:
+        title: Confirm password
+        type: string
+        minLength: 1
+  TokenRefresh:
+    required:
+    - refresh
+    type: object
+    properties:
+      refresh:
+        title: Refresh
+        type: string
+        minLength: 1
+      access:
+        title: Access
+        type: string
+        readOnly: true
+        minLength: 1
+  ClinicList:
+    required:
+    - name
+    - address
+    - city
+    - pincode
+    - phone
+    type: object
+    properties:
+      id:
+        title: Id
+        type: string
+        format: uuid
+        readOnly: true
+      name:
+        title: Name
+        type: string
+        maxLength: 200
+        minLength: 1
+      slug:
+        title: Slug
+        type: string
+        format: slug
+        pattern: ^[-a-zA-Z0-9_]+$
+        maxLength: 250
+      category:
+        title: Category
+        type: string
+        enum:
+        - general
+        - multispecialty
+        - dental
+        - eye
+        - skin
+        - children
+        - women
+        - ortho
+        - heart
+        - neuro
+        - ent
+        - physio
+        - diagnostic
+        - ayurveda
+        - mental
+        - other
+      category_display:
+        title: Category display
+        type: string
+        readOnly: true
+        minLength: 1
+      logo:
+        title: Logo
+        type: string
+        readOnly: true
+        x-nullable: true
+        format: uri
+      address:
+        title: Address
+        type: string
+        minLength: 1
+      city:
+        title: City
+        type: string
+        maxLength: 100
+        minLength: 1
+      state:
+        title: State
+        type: string
+        maxLength: 100
+        minLength: 1
+      pincode:
+        title: Pincode
+        type: string
+        maxLength: 10
+        minLength: 1
+      phone:
+        title: Phone
+        type: string
+        maxLength: 15
+        minLength: 1
+      latitude:
+        title: Latitude
+        type: string
+        format: decimal
+        x-nullable: true
+      longitude:
+        title: Longitude
+        type: string
+        format: decimal
+        x-nullable: true
+      status:
+        title: Status
+        type: string
+        enum:
+        - active
+        - inactive
+        - suspended
+      is_accepting_appointments:
+        title: Is accepting appointments
+        type: boolean
+      avg_consultation_minutes:
+        title: Avg consultation minutes
+        description: Average minutes per patient
+        type: integer
+      rating:
+        title: Rating
+        type: string
+        readOnly: true
+      review_count:
+        title: Review count
+        type: string
+        readOnly: true
+      today_stats:
+        title: Today stats
+        type: string
+        readOnly: true
+      distance_km:
+        title: Distance km
+        type: string
+        readOnly: true
+      created_at:
+        title: Created at
+        type: string
+        format: date-time
+        readOnly: true
+  ClinicCreateUpdate:
+    required:
+    - name
+    - address
+    - city
+    - pincode
+    - phone
+    type: object
+    properties:
+      id:
+        title: Id
+        type: string
+        format: uuid
+        readOnly: true
+      name:
+        title: Name
+        type: string
+        maxLength: 200
+        minLength: 1
+      category:
+        title: Category
+        type: string
+        enum:
+        - general
+        - multispecialty
+        - dental
+        - eye
+        - skin
+        - children
+        - women
+        - ortho
+        - heart
+        - neuro
+        - ent
+        - physio
+        - diagnostic
+        - ayurveda
+        - mental
+        - other
+      description:
+        title: Description
+        type: string
+        x-nullable: true
+      logo:
+        title: Logo
+        type: string
+        readOnly: true
+        x-nullable: true
+        format: uri
+      address:
+        title: Address
+        type: string
+        minLength: 1
+      city:
+        title: City
+        type: string
+        maxLength: 100
+        minLength: 1
+      state:
+        title: State
+        type: string
+        maxLength: 100
+        minLength: 1
+      pincode:
+        title: Pincode
+        type: string
+        maxLength: 10
+        minLength: 1
+      landmark:
+        title: Landmark
+        type: string
+        maxLength: 200
+        x-nullable: true
+      latitude:
+        title: Latitude
+        type: string
+        format: decimal
+        x-nullable: true
+      longitude:
+        title: Longitude
+        type: string
+        format: decimal
+        x-nullable: true
+      google_maps_link:
+        title: Google maps link
+        type: string
+        format: uri
+        maxLength: 200
+        x-nullable: true
+      phone:
+        title: Phone
+        type: string
+        maxLength: 15
+        minLength: 1
+      alternate_phone:
+        title: Alternate phone
+        type: string
+        maxLength: 15
+        x-nullable: true
+      email:
+        title: Email
+        type: string
+        format: email
+        maxLength: 254
+        x-nullable: true
+      website:
+        title: Website
+        type: string
+        format: uri
+        maxLength: 200
+        x-nullable: true
+      is_accepting_appointments:
+        title: Is accepting appointments
+        type: boolean
+      avg_consultation_minutes:
+        title: Avg consultation minutes
+        description: Average minutes per patient
+        type: integer
+      max_daily_appointments:
+        title: Max daily appointments
+        type: integer
+  ClinicTiming:
+    required:
+    - day_of_week
+    - open_time
+    - close_time
+    type: object
+    properties:
+      id:
+        title: ID
+        type: integer
+        readOnly: true
+      day_name:
+        title: Day name
+        type: string
+        readOnly: true
+        minLength: 1
+      day_of_week:
+        title: Day of week
+        type: integer
+        enum:
+        - 0
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
+        - 6
+      open_time:
+        title: Open time
+        type: string
+      close_time:
+        title: Close time
+        type: string
+      is_closed:
+        title: Is closed
+        type: boolean
+      break_start:
+        title: Break start
+        description: Lunch/break start
+        type: string
+        x-nullable: true
+      break_end:
+        title: Break end
+        description: Lunch/break end
+        type: string
+        x-nullable: true
+  ClinicPhoto:
+    type: object
+    properties:
+      id:
+        title: ID
+        type: integer
+        readOnly: true
+      image:
+        title: Image
+        type: string
+        readOnly: true
+        format: uri
+      caption:
+        title: Caption
+        type: string
+        maxLength: 200
+        x-nullable: true
+      uploaded_at:
+        title: Uploaded at
+        type: string
+        format: date-time
+        readOnly: true
+  ClinicDoctor:
+    required:
+    - doctor
+    type: object
+    properties:
+      id:
+        title: ID
+        type: integer
+        readOnly: true
+      doctor:
+        title: Doctor
+        type: string
+        format: uuid
+      doctor_name:
+        title: Doctor name
+        type: string
+        readOnly: true
+      doctor_phone:
+        title: Doctor phone
+        type: string
+        readOnly: true
+      specialization:
+        title: Specialization
+        type: string
+        readOnly: true
+      is_primary:
+        title: Is primary
+        description: Is this the primary doctor of the clinic?
+        type: boolean
+      is_active:
+        title: Is active
+        type: boolean
+  ClinicDetail:
+    required:
+    - name
+    - address
+    - city
+    - pincode
+    - phone
+    - owner
+    type: object
+    properties:
+      id:
+        title: Id
+        type: string
+        format: uuid
+        readOnly: true
+      category_display:
+        title: Category display
+        type: string
+        readOnly: true
+        minLength: 1
+      rating:
+        title: Rating
+        type: string
+        readOnly: true
+      review_count:
+        title: Review count
+        type: string
+        readOnly: true
+      today_stats:
+        title: Today stats
+        type: string
+        readOnly: true
+      timings:
+        type: array
+        items:
+          $ref: '#/definitions/ClinicTiming'
+        readOnly: true
+      photos:
+        type: array
+        items:
+          $ref: '#/definitions/ClinicPhoto'
+        readOnly: true
+      clinic_doctors:
+        type: array
+        items:
+          $ref: '#/definitions/ClinicDoctor'
+        readOnly: true
+      reviews:
+        title: Reviews
+        type: string
+        readOnly: true
+      distance_km:
+        title: Distance km
+        type: string
+        readOnly: true
+      owner_name:
+        title: Owner name
+        type: string
+        readOnly: true
+      name:
+        title: Name
+        type: string
+        maxLength: 200
+        minLength: 1
+      slug:
+        title: Slug
+        type: string
+        format: slug
+        pattern: ^[-a-zA-Z0-9_]+$
+        maxLength: 250
+      category:
+        title: Category
+        type: string
+        enum:
+        - general
+        - multispecialty
+        - dental
+        - eye
+        - skin
+        - children
+        - women
+        - ortho
+        - heart
+        - neuro
+        - ent
+        - physio
+        - diagnostic
+        - ayurveda
+        - mental
+        - other
+      description:
+        title: Description
+        type: string
+        x-nullable: true
+      logo:
+        title: Logo
+        type: string
+        readOnly: true
+        x-nullable: true
+        format: uri
+      address:
+        title: Address
+        type: string
+        minLength: 1
+      city:
+        title: City
+        type: string
+        maxLength: 100
+        minLength: 1
+      state:
+        title: State
+        type: string
+        maxLength: 100
+        minLength: 1
+      pincode:
+        title: Pincode
+        type: string
+        maxLength: 10
+        minLength: 1
+      landmark:
+        title: Landmark
+        type: string
+        maxLength: 200
+        x-nullable: true
+      latitude:
+        title: Latitude
+        type: string
+        format: decimal
+        x-nullable: true
+      longitude:
+        title: Longitude
+        type: string
+        format: decimal
+        x-nullable: true
+      google_maps_link:
+        title: Google maps link
+        type: string
+        format: uri
+        maxLength: 200
+        x-nullable: true
+      phone:
+        title: Phone
+        type: string
+        maxLength: 15
+        minLength: 1
+      alternate_phone:
+        title: Alternate phone
+        type: string
+        maxLength: 15
+        x-nullable: true
+      email:
+        title: Email
+        type: string
+        format: email
+        maxLength: 254
+        x-nullable: true
+      website:
+        title: Website
+        type: string
+        format: uri
+        maxLength: 200
+        x-nullable: true
+      status:
+        title: Status
+        type: string
+        enum:
+        - active
+        - inactive
+        - suspended
+      is_accepting_appointments:
+        title: Is accepting appointments
+        type: boolean
+      avg_consultation_minutes:
+        title: Avg consultation minutes
+        description: Average minutes per patient
+        type: integer
+      max_daily_appointments:
+        title: Max daily appointments
+        type: integer
+      created_at:
+        title: Created at
+        type: string
+        format: date-time
+        readOnly: true
+      updated_at:
+        title: Updated at
+        type: string
+        format: date-time
+        readOnly: true
+      owner:
+        title: Owner
+        type: string
+        format: uuid
+  ClinicReview:
+    required:
+    - rating
+    type: object
+    properties:
+      id:
+        title: ID
+        type: integer
+        readOnly: true
+      patient:
+        title: Patient
+        type: string
+        format: uuid
+        readOnly: true
+      patient_name:
+        title: Patient name
+        type: string
+        readOnly: true
+      patient_photo:
+        title: Patient photo
+        type: string
+        readOnly: true
+      rating:
+        title: Rating
+        type: integer
+        enum:
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
+      comment:
+        title: Comment
+        type: string
+        x-nullable: true
+      created_at:
+        title: Created at
+        type: string
+        format: date-time
+        readOnly: true
+  ClinicTimingBulk:
+    required:
+    - timings
+    type: object
+    properties:
+      timings:
+        type: array
+        items:
+          $ref: '#/definitions/ClinicTiming'

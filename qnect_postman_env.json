@@ -1,0 +1,24 @@
+{
+	"id": "e20a1c44-64e5-41aa-9b4c-b8b39aaf43aa",
+	"name": "Qnect (Local)",
+	"values": [
+		{
+			"key": "baseUrl",
+			"value": "http://127.0.0.1:8000",
+			"enabled": true
+		},
+		{
+			"key": "access_token",
+			"value": "",
+			"enabled": true
+		},
+		{
+			"key": "refresh_token",
+			"value": "",
+			"enabled": true
+		}
+	],
+	"_postman_variable_scope": "environment",
+	"_postman_exported_at": "2026-03-28T13:24:32.000Z",
+	"_postman_exported_using": "Postman/10.0.0"
+}
